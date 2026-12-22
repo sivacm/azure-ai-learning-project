@@ -1,0 +1,1024 @@
+# **Phase 2 – Complete Azure AI Services Implementation**
+
+This is the revised Phase 2 code specifically for your **Tekanaid lab**, considering your existing Phase 1 Terraform infrastructure and subscription-level Contributor permissions.
+
+We will use API key authentication without creating additional RBAC role assignments.
+
+## **1. Technology configuration**
+
+| Component            | Configuration            |
+| -------------------- | ------------------------ |
+| Azure region         | `eastus`                 |
+| Chat model           | `gpt-4o-mini`            |
+| Chat model version   | `2024-07-18`             |
+| Embedding model      | `text-embedding-3-small` |
+| Embedding dimensions | 1536                     |
+| OpenAI account SKU   | S0                       |
+| Chat deployment SKU  | GlobalStandard           |
+| AI Search SKU        | Basic                    |
+| Authentication       | API keys                 |
+| Infrastructure       | Terraform                |
+| Programming language | Python                   |
+
+The chat model configuration follows your Tekanaid documentation. Embedding model availability and quota still need verification.
+
+## **2. Architecture**
+
+## **3. Project folder structure**
+
+Continue with your existing GitHub repository.
+
+```
+azure-ai-learning-project/
+├── infrastructure/
+│   ├── environments/
+│   │   ├── dev/
+│   │   │   ├── backend.hcl
+│   │   │   └── terraform.tfvars
+│   │   ├── uat/
+│   │   └── prod/
+│   ├── modules/
+│   │   ├── acr/
+│   │   ├── aks/
+│   │   ├── keyvault/
+│   │   ├── monitoring/
+│   │   ├── network/
+│   │   ├── storage/
+│   │   ├── openai/             # NEW
+│   │   │   └── main.tf
+│   │   └── ai-search/          # NEW
+│   │       └── main.tf
+│   ├── main.tf                # UPDATE
+│   ├── variables.tf           # UPDATE
+│   ├── outputs.tf             # UPDATE
+│   ├── providers.tf
+│   ├── versions.tf
+│   └── backend.tf
+├── tests/
+│   └── phase2/
+│       ├── config.py
+│       ├── test_chat.py
+│       ├── test_embeddings.py
+│       ├── test_search.py
+│       ├── requirements.txt
+│       └── .env.example
+├── .gitignore
+└── README.md
+```
+
+Create the new folders from your repository root:
+
+```
+mkdir -p infrastructure/modules/openai
+mkdir -p infrastructure/modules/ai-search
+mkdir -p tests/phase2
+```
+
+# **Part A – Terraform implementation**
+
+## **4. Azure OpenAI module**
+
+**File:&#x20;**`infrastructure/modules/openai/main.tf`
+
+```
+variable "name" {
+  type = string
+}
+
+variable "resource_group_name" {
+  type = string
+}
+
+variable "location" {
+  type = string
+}
+
+variable "chat_model_name" {
+  type = string
+}
+
+variable "chat_model_version" {
+  type = string
+}
+
+variable "chat_deployment_sku" {
+  type = string
+}
+
+variable "chat_capacity" {
+  type = number
+}
+
+variable "embedding_model_name" {
+  type = string
+}
+
+variable "embedding_model_version" {
+  type = string
+}
+
+variable "embedding_deployment_sku" {
+  type = string
+}
+
+variable "embedding_capacity" {
+  type = number
+}
+
+variable "enable_embeddings" {
+  type    = bool
+  default = false
+}
+
+variable "enable_local_auth" {
+  type = bool
+}
+
+# Azure OpenAI Account
+
+resource "azurerm_cognitive_account" "main" {
+  name                = var.name
+  location            = var.location
+  resource_group_name = var.resource_group_name
+
+  kind     = "OpenAI"
+  sku_name = "S0"
+
+  custom_subdomain_name = var.name
+
+  local_auth_enabled            = var.enable_local_auth
+  public_network_access_enabled = true
+
+  identity {
+    type = "SystemAssigned"
+  }
+}
+
+# Chat Model Deployment
+
+resource "azurerm_cognitive_deployment" "chat" {
+  name                 = var.chat_model_name
+  cognitive_account_id = azurerm_cognitive_account.main.id
+
+  model {
+    format  = "OpenAI"
+    name    = var.chat_model_name
+    version = var.chat_model_version
+  }
+
+  sku {
+    name     = var.chat_deployment_sku
+    capacity = var.chat_capacity
+  }
+}
+
+# Embedding Model Deployment
+
+resource "azurerm_cognitive_deployment" "embedding" {
+  count = var.enable_embeddings ? 1 : 0
+
+  name                 = var.embedding_model_name
+  cognitive_account_id = azurerm_cognitive_account.main.id
+
+  model {
+    format  = "OpenAI"
+    name    = var.embedding_model_name
+    version = var.embedding_model_version
+  }
+
+  sku {
+    name     = var.embedding_deployment_sku
+    capacity = var.embedding_capacity
+  }
+
+  depends_on = [
+    azurerm_cognitive_deployment.chat
+  ]
+}
+
+# Outputs
+
+output "account_id" {
+  value = azurerm_cognitive_account.main.id
+}
+
+output "account_name" {
+  value = azurerm_cognitive_account.main.name
+}
+
+output "endpoint" {
+  value = azurerm_cognitive_account.main.endpoint
+}
+
+output "chat_deployment_name" {
+  value = azurerm_cognitive_deployment.chat.name
+}
+
+output "embedding_deployment_name" {
+  value = try(
+    azurerm_cognitive_deployment.embedding[0].name,
+    null
+  )
+}
+```
+
+I have made the embedding deployment optional so that an embedding quota issue does not prevent you from testing the chat model.
+
+## **5. Azure AI Search module**
+
+**File:&#x20;**`infrastructure/modules/ai-search/main.tf`
+
+```
+variable "name" {
+  type = string
+}
+
+variable "resource_group_name" {
+  type = string
+}
+
+variable "location" {
+  type = string
+}
+
+variable "sku" {
+  type    = string
+  default = "basic"
+}
+
+variable "enable_local_auth" {
+  type = bool
+}
+
+resource "azurerm_search_service" "main" {
+  name                = var.name
+  resource_group_name = var.resource_group_name
+  location            = var.location
+
+  sku             = var.sku
+  replica_count   = 1
+  partition_count = 1
+
+  public_network_access_enabled = true
+  local_authentication_enabled  = var.enable_local_auth
+
+  identity {
+    type = "SystemAssigned"
+  }
+}
+
+output "search_id" {
+  value = azurerm_search_service.main.id
+}
+
+output "search_name" {
+  value = azurerm_search_service.main.name
+}
+
+output "search_endpoint" {
+  value = "https://${azurerm_search_service.main.name}.search.windows.net"
+}
+```
+
+## **6. Root variables**
+
+**File:&#x20;**`infrastructure/variables.tf`
+
+Append these variables to your existing Phase 1 variables. Replace any duplicate Phase 2 variable definitions.
+
+```
+# Phase 2 - Azure AI Services
+
+variable "enable_openai" {
+  type    = bool
+  default = false
+}
+
+variable "enable_embeddings" {
+  type    = bool
+  default = false
+}
+
+variable "enable_ai_search" {
+  type    = bool
+  default = false
+}
+
+variable "enable_local_auth" {
+  type    = bool
+  default = false
+}
+
+variable "chat_model_name" {
+  type    = string
+  default = "gpt-4o-mini"
+}
+
+variable "chat_model_version" {
+  type    = string
+  default = "2024-07-18"
+}
+
+variable "chat_deployment_sku" {
+  type    = string
+  default = "GlobalStandard"
+}
+
+variable "chat_capacity" {
+  type    = number
+  default = 1
+}
+
+variable "embedding_model_name" {
+  type    = string
+  default = "text-embedding-3-small"
+}
+
+variable "embedding_model_version" {
+  type    = string
+  default = "1"
+}
+
+variable "embedding_deployment_sku" {
+  type    = string
+  default = "Standard"
+}
+
+variable "embedding_capacity" {
+  type    = number
+  default = 1
+}
+
+variable "search_sku" {
+  type    = string
+  default = "basic"
+}
+```
+
+## **7. Root main.tf**
+
+**File:&#x20;**`infrastructure/main.tf`
+
+Append the following code. Keep your existing Phase 1 modules unchanged.
+
+```
+# Phase 2 - Azure OpenAI
+
+module "openai" {
+  count  = var.enable_openai ? 1 : 0
+  source = "./modules/openai"
+
+  name                = "aoai-${local.unique_name}"
+  resource_group_name = azurerm_resource_group.main.name
+  location            = var.location
+
+  chat_model_name     = var.chat_model_name
+  chat_model_version  = var.chat_model_version
+  chat_deployment_sku = var.chat_deployment_sku
+  chat_capacity       = var.chat_capacity
+
+  embedding_model_name     = var.embedding_model_name
+  embedding_model_version  = var.embedding_model_version
+  embedding_deployment_sku = var.embedding_deployment_sku
+  embedding_capacity       = var.embedding_capacity
+
+  enable_embeddings = var.enable_embeddings
+  enable_local_auth = var.enable_local_auth
+}
+
+# Phase 2 - Azure AI Search
+
+module "ai_search" {
+  count  = var.enable_ai_search ? 1 : 0
+  source = "./modules/ai-search"
+
+  name                = "srch-${local.unique_name}"
+  resource_group_name = azurerm_resource_group.main.name
+  location            = var.location
+
+  sku               = var.search_sku
+  enable_local_auth = var.enable_local_auth
+}
+```
+
+**Important:** Do not add any new `azurerm_role_assignment` resources for Phase 2. Your Tekanaid Contributor identity does not have permission to create them.
+
+If you previously deployed the OpenAI or AI Search modules without `count`, Terraform will see different resource addresses. Add the following migration blocks if those modules already exist in your state:
+
+```
+moved {
+  from = module.openai
+  to   = module.openai[0]
+}
+
+moved {
+  from = module.ai_search
+  to   = module.ai_search[0]
+}
+```
+
+Review the plan to ensure existing resources are not replaced.
+
+## **8. Root outputs.tf**
+
+**File:&#x20;**`infrastructure/outputs.tf`
+
+Append:
+
+```
+output "openai_account_name" {
+  value = try(
+    module.openai[0].account_name,
+    null
+  )
+}
+
+output "openai_endpoint" {
+  value = try(
+    module.openai[0].endpoint,
+    null
+  )
+}
+
+output "chat_deployment_name" {
+  value = try(
+    module.openai[0].chat_deployment_name,
+    null
+  )
+}
+
+output "embedding_deployment_name" {
+  value = try(
+    module.openai[0].embedding_deployment_name,
+    null
+  )
+}
+
+output "search_service_name" {
+  value = try(
+    module.ai_search[0].search_name,
+    null
+  )
+}
+
+output "search_endpoint" {
+  value = try(
+    module.ai_search[0].search_endpoint,
+    null
+  )
+}
+```
+
+We will not expose API keys through Terraform outputs.
+
+## **9. DEV environment configuration**
+
+**File:&#x20;**`infrastructure/environments/dev/terraform.tfvars`
+
+Keep your existing Phase 1 configuration and append:
+
+```
+# Phase 2 - Azure AI Services
+
+enable_openai     = true
+enable_embeddings = false
+enable_ai_search   = false
+enable_local_auth  = true
+
+# Chat Model
+
+chat_model_name     = "gpt-4o-mini"
+chat_model_version  = "2024-07-18"
+chat_deployment_sku = "GlobalStandard"
+chat_capacity       = 1
+
+# Embedding Model
+
+embedding_model_name     = "text-embedding-3-small"
+embedding_model_version  = "1"
+embedding_deployment_sku = "Standard"
+embedding_capacity       = 1
+
+# AI Search
+
+search_sku = "basic"
+```
+
+We will deploy the services incrementally.
+
+Step 1
+
+**Azure OpenAI + GPT**
+
+enable_openai
+
+true
+
+enable_embeddings
+
+false
+
+enable_ai_search
+
+false
+
+Step 2
+
+**Embedding model**
+
+enable_openai
+
+true
+
+enable_embeddings
+
+true
+
+enable_ai_search
+
+false
+
+Step 3
+
+**Azure AI Search**
+
+enable_openai
+
+true
+
+enable_embeddings
+
+true
+
+enable_ai_search
+
+true
+
+This approach helps isolate quota, permission and deployment issues.
+
+# **Part B – Deploy Azure AI services**
+
+## **10. Verify model availability**
+
+```
+az cognitiveservices model list \
+  --location eastus \
+  --query "[?model.name=='gpt-4o-mini'].{Name:model.name,Version:model.version,SKU:model.skus[].name}" \
+  -o json
+```
+
+Check the embedding model:
+
+```
+az cognitiveservices model list \
+  --location eastus \
+  --query "[?model.name=='text-embedding-3-small'].{Name:model.name,Version:model.version,SKU:model.skus[].name}" \
+  -o json
+```
+
+Check quota usage:
+
+```
+az cognitiveservices usage list \
+  --location eastus \
+  -o table
+```
+
+## **11. Terraform deployment**
+
+From the repository root:
+
+```
+cd infrastructure
+
+export ARM_SUBSCRIPTION_ID=$(az account show --query id -o tsv)
+
+export TF_VAR_subscription_id=$ARM_SUBSCRIPTION_ID
+```
+
+Initialize using your existing DEV backend.
+
+```
+terraform init \
+  -backend-config=environments/dev/backend.hcl
+```
+
+```
+terraform fmt -recursive
+
+terraform validate
+```
+
+```
+terraform plan \
+  -var-file=environments/dev/terraform.tfvars \
+  -out=phase2.tfplan
+```
+
+For the first deployment, assuming Phase 1 is unchanged and Phase 2 resources do not exist:
+
+Add
+
+# **2**
+
+Change
+
+# **0**
+
+Destroy
+
+# **0**
+
+Review the plan and apply:
+
+```
+terraform apply phase2.tfplan
+```
+
+## **12. Test Azure OpenAI connectivity**
+
+Retrieve the resource details:
+
+```
+RG_NAME=$(terraform output -raw resource_group_name)
+
+OPENAI_NAME=$(terraform output -raw openai_account_name)
+
+ENDPOINT=$(terraform output -raw openai_endpoint)
+```
+
+Retrieve the API key without displaying it:
+
+```
+export AZURE_OPENAI_API_KEY=$(az cognitiveservices account keys list \
+  --resource-group "$RG_NAME" \
+  --name "$OPENAI_NAME" \
+  --query key1 -o tsv)
+```
+
+Test the deployment:
+
+```
+curl --fail-with-body \
+  "${ENDPOINT%/}/openai/v1/chat/completions" \
+  -H "Content-Type: application/json" \
+  -H "api-key: $AZURE_OPENAI_API_KEY" \
+  -d '{
+    "model": "gpt-4o-mini",
+    "messages": [
+      {
+        "role": "user",
+        "content": "What is Azure Platform Engineering?"
+      }
+    ],
+    "max_tokens": 200
+  }'
+```
+
+If you receive a generated response, your chat deployment is working.
+
+## **13. Enable embeddings and AI Search**
+
+After successfully testing the chat model, update DEV `terraform.tfvars`:
+
+```
+enable_openai     = true
+enable_embeddings = true
+enable_ai_search   = false
+enable_local_auth  = true
+```
+
+Run Terraform plan and apply again. Once the embedding deployment succeeds, update:
+
+```
+enable_ai_search = true
+```
+
+Run Terraform plan and apply again.
+
+```
+terraform plan \
+  -var-file=environments/dev/terraform.tfvars \
+  -out=phase2.tfplan
+
+terraform apply phase2.tfplan
+```
+
+# **Part C – Python implementation**
+
+## **14. Python dependencies**
+
+**File:&#x20;**`tests/phase2/requirements.txt`
+
+```
+openai>=1.99.0,<3.0.0
+azure-search-documents>=11.5.2,<12.0.0
+python-dotenv>=1.0.1,<2.0.0
+```
+
+## **15. Environment configuration**
+
+**File:&#x20;**`tests/phase2/.env.example`
+
+```
+AZURE_OPENAI_ENDPOINT=
+AZURE_OPENAI_API_KEY=
+
+AZURE_OPENAI_CHAT_DEPLOYMENT=gpt-4o-mini
+AZURE_OPENAI_EMBEDDING_DEPLOYMENT=text-embedding-3-small
+
+AZURE_SEARCH_ENDPOINT=
+AZURE_SEARCH_API_KEY=
+AZURE_SEARCH_INDEX=enterprise-documents
+
+EMBEDDING_DIMENSIONS=1536
+```
+
+From the `infrastructure` folder, export the environment variables using Terraform outputs:
+
+```
+export AZURE_OPENAI_ENDPOINT=$(terraform output -raw openai_endpoint)
+
+export AZURE_OPENAI_CHAT_DEPLOYMENT=$(terraform output -raw chat_deployment_name)
+
+export AZURE_OPENAI_EMBEDDING_DEPLOYMENT=$(terraform output -raw embedding_deployment_name)
+
+export AZURE_SEARCH_ENDPOINT=$(terraform output -raw search_endpoint)
+
+export AZURE_SEARCH_INDEX=enterprise-documents
+
+export EMBEDDING_DIMENSIONS=1536
+```
+
+Retrieve the API keys:
+
+```
+RG_NAME=$(terraform output -raw resource_group_name)
+
+OPENAI_NAME=$(terraform output -raw openai_account_name)
+
+SEARCH_NAME=$(terraform output -raw search_service_name)
+```
+
+```
+export AZURE_OPENAI_API_KEY=$(az cognitiveservices account keys list \
+  -g "$RG_NAME" \
+  -n "$OPENAI_NAME" \
+  --query key1 -o tsv)
+```
+
+```
+export AZURE_SEARCH_API_KEY=$(az search admin-key show \
+  -g "$RG_NAME" \
+  --service-name "$SEARCH_NAME" \
+  --query primaryKey -o tsv)
+```
+
+Run these commands after all services have been deployed, and continue using the same terminal session.
+
+## **16. Common Python configuration**
+
+**File:&#x20;**`tests/phase2/config.py`
+
+```
+import osfrom dotenv import load_dotenvfrom openai import OpenAIfrom azure.core.credentials import AzureKeyCredentialload_dotenv()OPENAI_ENDPOINT = os.environ[    "AZURE_OPENAI_ENDPOINT"].rstrip("/")openai_client = OpenAI(    base_url=f"{OPENAI_ENDPOINT}/openai/v1/",    api_key=os.environ["AZURE_OPENAI_API_KEY"],)CHAT_DEPLOYMENT = os.getenv(    "AZURE_OPENAI_CHAT_DEPLOYMENT",    "gpt-4o-mini",)EMBEDDING_DEPLOYMENT = os.getenv(    "AZURE_OPENAI_EMBEDDING_DEPLOYMENT",    "text-embedding-3-small",)SEARCH_INDEX = os.getenv(    "AZURE_SEARCH_INDEX",    "enterprise-documents",)EMBEDDING_DIMENSIONS = int(    os.getenv("EMBEDDING_DIMENSIONS", "1536"))
+```
+
+Search credentials are loaded only when required, allowing you to test the chat model independently.
+
+## **17. Chat model test**
+
+**File:&#x20;**`tests/phase2/test_chat.py`
+
+```
+from config import openai_client, CHAT_DEPLOYMENTdef test_chat():    response = openai_client.chat.completions.create(        model=CHAT_DEPLOYMENT,        messages=[            {                "role": "system",                "content": (                    "You are an Azure AI Platform "                    "Engineering assistant."                ),            },            {                "role": "user",                "content": (                    "Explain the difference between "                    "AKS and Azure Container Apps."                ),            },        ],        temperature=0.3,        max_completion_tokens=300,    )    print("\nAI Response:")    print(response.choices[0].message.content)    if response.usage:        print("\nToken Usage:")        print("Input:", response.usage.prompt_tokens)        print("Output:", response.usage.completion_tokens)        print("Total:", response.usage.total_tokens)
+```
+
+## **18. Embedding model test**
+
+**File:&#x20;**`tests/phase2/test_embeddings.py`
+
+```
+from config import (    generate_embedding,    EMBEDDING_DIMENSIONS,)def test_embeddings():    text = (        "Azure Kubernetes Service is a managed "        "container orchestration platform."    )    embedding = generate_embedding(text)    print("Input text:", text)    print("Dimensions:", len(embedding))    print("First 10 values:", embedding[:10])    assert len(embedding) == EMBEDDING_DIMENSIONS    print("Embedding test successful.")if __name__ == "__main__":    test_embeddings()
+```
+
+Expected result:
+
+```
+Dimensions: 1536
+Embedding test successful.
+```
+
+## **19. Azure AI Search – Vector and hybrid search**
+
+**File:&#x20;**`tests/phase2/test_search.py`
+
+```
+import time            name="source",            type=SearchFieldDataType.String,            filterable=True,        ),        SearchField(            name="content_vector",            type=SearchFieldDataType.Collection(                SearchFieldDataType.Single            ),            searchable=True,            vector_search_dimensions=EMBEDDING_DIMENSIONS,            vector_search_profile_name="vector-profile",        ),    ]    vector_search = VectorSearch(        algorithms=[            HnswAlgorithmConfiguration(                name="hnsw-config"            )        ],        profiles=[            VectorSearchProfile(                name="vector-profile",                algorithm_configuration_name="hnsw-config",            )        ],    )    index = SearchIndex(        name=SEARCH_INDEX,        fields=fields,        vector_search=vector_search,    )    index_client.create_or_update_index(index)    print("Search index created successfully.")# Generate embeddings and upload documentsdef upload_documents():    documents = [        {            "id": "1",            "title": "Azure Kubernetes Service",            "content": (                "AKS is a managed Kubernetes service "                "used to deploy containerized applications."            ),            "source": "aks-guide.txt",        },        {            "id": "2",            "title": "Terraform",            "content": (                "Terraform is an infrastructure as code "                "tool used to provision cloud resources."            ),            "source": "terraform-guide.txt",        },        {            "id": "3",            "title": "Azure Key Vault",            "content": (                "Azure Key Vault securely stores "                "application secrets, keys and certificates."            ),            "source": "keyvault-guide.txt",        },
+```
+
+## **20. Execute Python scripts**
+
+Since your Tekanaid terminal is Linux-based, use the Linux virtual environment activation command.
+
+```
+cd ../tests/phase2
+
+python3 -m venv .venv
+
+source .venv/bin/activate
+
+python -m pip install -r requirements.txt
+```
+
+Execute each test:
+
+```
+python test_chat.py
+```
+
+```
+python test_embeddings.py
+```
+
+```
+python test_search.py
+```
+
+Expected search result example:
+
+```
+Search index created successfully.
+
+Document 1: Success=True
+Document 2: Success=True
+Document 3: Success=True
+Document 4: Success=True
+Document 5: Success=True
+
+Vector Search Results:
+Title: Azure Key Vault
+Source: keyvault-guide.txt
+
+Hybrid Search Results:
+Title: Azure Key Vault
+Source: keyvault-guide.txt
+```
+
+Actual ranking may vary. If no results appear immediately, wait for indexing to complete.
+
+# **Part D – Understand the implementation**
+
+## **21. Vector search vs hybrid search**
+
+| Concept            | What you are practising                   |
+| ------------------ | ----------------------------------------- |
+| LLM                | Generating responses                      |
+| Embeddings         | Converting text into numerical vectors    |
+| HNSW               | Approximate nearest-neighbor search       |
+| Vector index       | Storing and retrieving embeddings         |
+| Keyword search     | Text-based document retrieval             |
+| Hybrid search      | Combining keyword and vector rankings     |
+| Token usage        | Understanding AI consumption              |
+| API authentication | Connecting applications to Azure services |
+| Feature flags      | Incremental infrastructure deployment     |
+
+These are the foundational components required for your Phase 4 RAG implementation.
+
+## **22. Troubleshooting**
+
+| Error                          | Resolution                                                        |
+| ------------------------------ | ----------------------------------------------------------------- |
+| `AuthorizationFailed`          | Check lab permissions and remove unsupported new RBAC assignments |
+| `InsufficientQuota`            | Check regional model quota                                        |
+| `DeploymentModelNotSupported`  | Verify model version and deployment SKU                           |
+| `RequestDisallowedByPolicy`    | Check Tekanaid lab restrictions                                   |
+| `401 Unauthorized`             | Verify API key and endpoint                                       |
+| `403 Forbidden`                | Check local authentication and network access                     |
+| `404 DeploymentNotFound`       | Verify model deployment name                                      |
+| `429 Too Many Requests`        | Reduce request rate or check capacity                             |
+| Vector dimension mismatch      | Verify 1536 dimensions                                            |
+| Terraform unsupported argument | Check installed AzureRM provider schema                           |
+
+## **23. Git configuration**
+
+Update your repository-level `.gitignore`:
+
+```
+# Python
+.venv/
+__pycache__/
+*.pyc
+
+# Secrets
+.env
+.env.*
+!.env.example
+
+# Terraform
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfplan
+crash.log
+```
+
+Keep `.terraform.lock.hcl` under version control. Review environment configuration files before committing to ensure they contain no secrets.
+
+```
+git status
+
+git add infrastructure tests .gitignore
+
+git diff --cached
+
+git commit -m "Phase 2: Azure OpenAI and AI Search implementation"
+
+git push origin HEAD
+```
+
+## **24. Phase 2 completion tracker**
+
+## **Phase 2 – Practical progress**
+
+# **0%**
+
+0 of 18 tasks completed
+
+Verify Tekanaid model availability
+
+Create Azure OpenAI module
+
+Create Azure AI Search module
+
+Update root Terraform configuration
+
+Configure DEV environment
+
+Terraform validate successful
+
+Deploy gpt-4o-mini
+
+Retrieve OpenAI API key
+
+Test chat using curl
+
+Deploy embedding model
+
+Deploy Azure AI Search
+
+Execute Python chat test
+
+Execute embedding test
+
+Create vector index
+
+Upload sample documents
+
+Execute vector search
+
+Execute hybrid search
+
+Commit code to GitHub
+
+## **25. Overall learning roadmap**
+
+**Phase 1**
+
+Terraform + Azure Infrastructure
+
+Completed
+
+**Phase 2**
+
+Azure OpenAI + AI Search
+
+In progress
+
+**Phase 3**
+
+FastAPI + React Application
+
+Pending
+
+**Phase 4**
+
+RAG + AI Agents
+
+Pending
+
+**Phase 5**
+
+Docker + AKS + Azure DevOps
+
+Pending
+
+**Phase 6**
+
+Security + Observability + Platform Engineering
+
+Pending
+
+**My recommendation:** Complete the Terraform deployment of `gpt-4o-mini` first, test the API connectivity, and then enable embeddings and AI Search.
+
+I have deliberately reused your Phase 1 resource group instead of creating `rg-platform-agent-lab`, omitted new role assignments because of your Contributor permissions, and enabled public endpoints with API key authentication for lab practice. These are lab-specific decisions, not production security recommendations. The code has not been executed against your Tekanaid subscription, and embedding quota, Search availability and key access remain unverified. AI Search Basic also incurs ongoing charges while provisioned.
