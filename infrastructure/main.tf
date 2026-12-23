@@ -77,10 +77,10 @@ module "storage" {
   location            = var.location
 }
 
-resource "azurerm_role_assignment" "aks_acr" {
-  scope                = module.acr.acr_id
-  role_definition_name = "AcrPull"
-  principal_id         = module.aks.kubelet_identity_id
+#resource "azurerm_role_assignment" "aks_acr" {
+#  scope                = module.acr.acr_id
+#  role_definition_name = "AcrPull"
+#  principal_id         = module.aks.kubelet_identity_id
 
-  skip_service_principal_aad_check = true
-}
+#  skip_service_principal_aad_check = true
+#}
