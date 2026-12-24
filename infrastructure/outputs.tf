@@ -37,3 +37,62 @@ output "log_analytics_workspace_id" {
 output "aks_oidc_issuer_url" {
   value = module.aks.oidc_issuer_url
 }
+# Azure OpenAI outputs
+
+output "openai_account_name" {
+  value = try(
+    module.openai[0].account_name,
+    null
+  )
+}
+
+output "openai_account_id" {
+  value = try(
+    module.openai[0].account_id,
+    null
+  )
+}
+
+output "openai_endpoint" {
+  value = try(
+    module.openai[0].endpoint,
+    null
+  )
+}
+
+output "chat_deployment_name" {
+  value = try(
+    module.openai[0].chat_deployment_name,
+    null
+  )
+}
+
+output "embedding_deployment_name" {
+  value = try(
+    module.openai[0].embedding_deployment_name,
+    null
+  )
+}
+
+# Azure AI Search outputs
+
+output "search_service_name" {
+  value = try(
+    module.ai_search[0].search_name,
+    null
+  )
+}
+
+output "search_service_id" {
+  value = try(
+    module.ai_search[0].search_id,
+    null
+  )
+}
+
+output "search_endpoint" {
+  value = try(
+    module.ai_search[0].search_endpoint,
+    null
+  )
+}

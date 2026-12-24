@@ -84,3 +84,63 @@ module "storage" {
 
 #  skip_service_principal_aad_check = true
 #}
+
+# =====================================
+# Phase 2 - Azure OpenAI
+# =====================================
+
+module "openai" {
+  count  = var.enable_openai ? 1 : 0
+  source = "./modules/openai"
+
+  name = "aoai-${local.unique_name}"
+
+  resource_group_name = azurerm_resource_group.main.name
+  location            = var.location
+
+  chat_model_name     = var.chat_model_name
+  chat_model_version  = var.chat_model_version
+  chat_deployment_sku = var.chat_deployment_sku
+  chat_capacity       = var.chat_capacity
+
+  enable_embeddings = var.enable_embeddings
+
+  embedding_model_name     = var.embedding_model_name
+  embedding_model_version  = var.embedding_model_version
+  embedding_deployment_sku = var.embedding_deployment_sku
+  embedding_capacity       = var.embedding_capacity
+
+  enable_local_auth = var.enable_local_auth
+
+  public_network_access_enabled = (
+    var.public_network_access_enabled
+  )
+
+  tags = local.common_tags
+}
+
+# =====================================
+# Phase 2 - Azure AI Search
+# =====================================
+
+module "ai_search" {
+  count  = var.enable_ai_search ? 1 : 0
+  source = "./modules/ai-search"
+
+  name = "srch-${local.unique_name}"
+
+  resource_group_name = azurerm_resource_group.main.name
+  location            = var.location
+
+  sku             = var.search_sku
+  replica_count   = var.search_replica_count
+  partition_count = var.search_partition_count
+
+  enable_local_auth = var.enable_local_auth
+
+  public_network_access_enabled = (
+    var.public_network_access_enabled
+  )
+
+  tags = local.common_tags
+}

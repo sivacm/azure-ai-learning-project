@@ -1,0 +1,13 @@
+terraform {
+  required_providers {
+    azurerm = {
+      source  = "hashicorp/azurerm"
+      version = ">= 4.0, < 5.0"
+    }
+  }
+}
+
+# ENTERPRISE:
+# Root module controls the approved provider version.
+# Commit the .terraform.lock.hcl file.
+# Test provider upgrades before production deployment.
